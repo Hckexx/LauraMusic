@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,102 +17,74 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-data class MediaGroup(val title: String, val subtitle: String, val tracks: List<Track>)
+/** Curated demo collections, by song title. */
+private val curated = mapOf(
+    "Night Drive" to listOf("Neon Rain", "Violet Hour", "Undertow", "Signal"),
+    "Focus Flow" to listOf("Green Light", "Harbour", "Soft Static", "Citrus Sky")
+)
 
-@OptIn(ExperimentalMaterial3Api::class)
+fun curatedSongs(title: String, songs: List<Song>): List<Song> =
+    curated[title].orEmpty().mapNotNull { name -> songs.find { it.isDemo && it.title == name } }
+
 @Composable
-fun HomeScreen(
-    tracks: List<Track>, recentIds: List<String>, liked: Set<String>, currentId: String?,
-    onPlay: (List<Track>, Int) -> Unit
-) {
-    val demo = tracks.filter { it.album.isNotEmpty() }
-    val albums = demo.groupBy { it.album }.map { MediaGroup(it.key, it.value.first().artist, it.value) }
-    val artists = demo.groupBy { it.artist }.map { MediaGroup(it.key, "Artist", it.value) }
-    fun pick(vararg names: String) = names.mapNotNull { n -> demo.find { it.title == n } }
-    val playlists = listOf(
-        MediaGroup("Night Drive", "Curated playlist", pick("Neon Rain", "Violet Hour", "Undertow", "Signal")),
-        MediaGroup("Focus Flow", "Curated playlist", pick("Green Light", "Harbour", "Soft Static", "Citrus Sky"))
-    ).filter { it.tracks.isNotEmpty() }
-    val recent = recentIds.mapNotNull { id -> tracks.find { it.uri.toString() == id } }
-    val favourites = tracks.filter { it.uri.toString() in liked }.map { it.artist }.toSet()
-    val recommended = demo.filter { it.uri.toString() !in recentIds }
-        .sortedByDescending { it.artist in favourites }.take(6)
-    val local = tracks.filter { it.album.isEmpty() }
-    var open by remember { mutableStateOf<MediaGroup?>(null) }
-
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(28.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        albums.firstOrNull()?.let { hero -> item { Hero(hero) { open = hero } } }
-        item { Shelf("Albums and playlists", albums + playlists) { open = it } }
-        if (recent.isNotEmpty()) item { Songs("Recently played", recent, currentId, onPlay) }
-        if (recommended.isNotEmpty()) item { Songs("Recommended for you", recommended, currentId, onPlay) }
-        item { Shelf("Popular artists", artists, round = true) { open = it } }
-        if (local.isNotEmpty()) item { Songs("Your music", local, currentId, onPlay) }
+fun HomeScreen(library: LibraryViewModel, ui: SongUi, onAllow: () -> Unit) {
+    val songs = library.songs
+    val albums = remember(songs) { albumsOf(songs) }
+    val artists = remember(songs) { artistsOf(songs) }
+    val recent = remember(songs, library.recentIds) { resolve(library.recentIds, songs) }
+    val recommended = remember(songs, library.recentIds, library.liked) {
+        val favourites = songs.filter { it.isIn(library.liked) }.map { it.artist }.toSet()
+        songs.filter { it.albumKey.isNotEmpty() && !it.isIn(library.recentIds) }
+            .sortedByDescending { it.artist in favourites }.take(8)
     }
-
-    open?.let { group ->
-        ModalBottomSheet(onDismissRequest = { open = null }) {
-            LazyColumn(Modifier.padding(horizontal = 24.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                item {
-                    Text(group.title, style = MaterialTheme.typography.headlineSmall)
-                    Text(group.subtitle, color = Muted)
-                    Button({ onPlay(group.tracks, 0); open = null }, Modifier.padding(vertical = 16.dp)) { Text("Play all") }
-                }
-                items(group.tracks) { t ->
-                    Row(Modifier.fillMaxWidth().clickable { onPlay(group.tracks, group.tracks.indexOf(t)); open = null }
-                        .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Art(t.art, Modifier.size(52.dp))
-                        Column(Modifier.padding(start = 14.dp)) {
-                            Text(t.title, color = if (t.uri.toString() == currentId) Lime else Ink)
-                            Text(t.artist, color = Muted)
-                        }
-                    }
-                }
+    val local = remember(songs) { songs.filter { !it.isDemo } }
+    val playlists = remember(songs) {
+        curated.keys.mapNotNull { title ->
+            curatedSongs(title, songs).firstOrNull()?.let {
+                Tile(title, "Demo playlist", it.artUri, Page.Curated(title))
             }
         }
+    }
+    val hero = albums.firstOrNull { !it.isDemo } ?: albums.firstOrNull()
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(20.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+        if (!library.hasPermission) item { PermissionCard(library.permissionBlocked, onAllow) }
+        if (library.loading && songs.isEmpty()) item { LoadingState("Reading your music…") }
+        hero?.let { album -> item { Hero(album) { ui.open(Page.AlbumPage(album.key)) } } }
+        if (albums.isNotEmpty()) item { Shelf("Albums and playlists", albums.take(12).map { it.tile() } + playlists, onOpen = ui.open) }
+        if (recent.isNotEmpty()) item { SongShelf("Recently played", recent, ui) }
+        if (recommended.isNotEmpty()) item { SongShelf("Recommended for you", recommended, ui) }
+        if (artists.isNotEmpty()) item { Shelf("Artists", artists.take(12).map { it.tile() }, round = true, onOpen = ui.open) }
+        if (local.isNotEmpty()) item { SongShelf("Your music", local.take(30), ui) }
     }
 }
 
 @Composable
-private fun Hero(group: MediaGroup, onClick: () -> Unit) {
+private fun Hero(album: Album, onClick: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(28.dp)).clickable(onClick = onClick)) {
-        Art(group.tracks.first().art, Modifier.fillMaxSize())
+        Art(album.artUri, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Bg))))
         Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
-            Text("FEATURED ALBUM", color = Lime, style = MaterialTheme.typography.labelMedium)
-            Text(group.title, style = MaterialTheme.typography.headlineSmall)
-            Text(group.subtitle, color = Ink.copy(alpha = .75f))
+            Text(if (album.isDemo) "FEATURED DEMO ALBUM" else "FROM YOUR LIBRARY", color = Lime,
+                style = MaterialTheme.typography.labelMedium)
+            Text(album.title, style = MaterialTheme.typography.headlineSmall)
+            Text(album.artist, color = Ink.copy(alpha = .75f))
         }
     }
 }
 
 @Composable
-private fun Shelf(title: String, groups: List<MediaGroup>, round: Boolean = false, onOpen: (MediaGroup) -> Unit) {
+private fun SongShelf(title: String, songs: List<Song>, ui: SongUi) {
     Column {
-        Text(title, Modifier.padding(bottom = 14.dp), style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(groups) { g ->
-                val size = if (round) 100.dp else 148.dp
-                Column(Modifier.width(size).clickable { onOpen(g) }) {
-                    Art(g.tracks.first().art, Modifier.size(size).then(if (round) Modifier.clip(CircleShape) else Modifier))
-                    Text(g.title, Modifier.padding(top = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(g.subtitle, color = Muted, maxLines = 1, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Songs(title: String, songs: List<Track>, currentId: String?, onPlay: (List<Track>, Int) -> Unit) {
-    Column {
-        Text(title, Modifier.padding(bottom = 14.dp), style = MaterialTheme.typography.titleLarge)
+        SectionTitle(title)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(songs) { t ->
-                Column(Modifier.width(128.dp).clickable { onPlay(songs, songs.indexOf(t)) }) {
-                    Art(t.art, Modifier.size(128.dp))
-                    Text(t.title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (t.uri.toString() == currentId) Lime else Ink)
-                    Text(t.artist, color = Muted, maxLines = 1, style = MaterialTheme.typography.bodySmall)
+            items(songs, key = { it.id }) { song ->
+                Column(Modifier.width(128.dp).clickable { ui.playInOrder(songs, songs.indexOf(song)) }) {
+                    Art(song.artUri, Modifier.size(128.dp))
+                    Text(song.title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (ui.isCurrent(song)) Lime else Ink)
+                    Text(if (song.isDemo) "Demo · ${song.artist}" else song.artist, color = Muted, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

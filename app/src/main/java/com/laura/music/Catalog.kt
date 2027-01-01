@@ -10,8 +10,8 @@ import kotlin.math.PI
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** Fictional albums with generated audio and artwork. Replace with a real MusicProvider later. */
-class DemoCatalog(private val context: Context) : MusicProvider {
+/** Fictional albums with generated audio and artwork, plus a test tone. Always labelled as demo. */
+class DemoCatalog(private val context: Context) : SongSource {
     private class Release(val album: String, val artist: String, val from: Long, val to: Long, val songs: List<String>)
 
     private val releases = listOf(
@@ -21,10 +21,16 @@ class DemoCatalog(private val context: Context) : MusicProvider {
         Release("Deep Current", "The Low Tides", 0xFFFB7185, 0xFF3B1026, listOf("Undertow", "Salt & Glass", "Harbour"))
     )
 
-    override fun tracks(): List<Track> = releases.flatMapIndexed { a, r ->
-        val cover = cover(r)
-        r.songs.mapIndexed { i, song -> Track(Uri.fromFile(audio(a * 3 + i)), song, r.artist, cover, r.album) }
-    }
+    override fun songs(): List<Song> = releases.flatMapIndexed { a, r ->
+        val art = Uri.fromFile(cover(r)).toString()
+        r.songs.mapIndexed { i, title ->
+            Song(
+                id = Uri.fromFile(audio(a * 3 + i)).toString(), title = title, artist = r.artist,
+                album = r.album, albumKey = "demo:${r.album}", artUri = art,
+                durationMs = 20_000, track = i + 1, source = Source.DEMO
+            )
+        }
+    } + testTone()
 
     private fun cover(r: Release): File {
         val file = File(context.filesDir, "cover_${r.album.hashCode()}.jpg")
@@ -67,5 +73,22 @@ class DemoCatalog(private val context: Context) : MusicProvider {
         }
         file.writeBytes(b.array())
         return file
+    }
+
+    private fun testTone(): Song {
+        val file = File(context.filesDir, "demo.wav")
+        if (!file.exists()) {
+            val n = 8000 * 20
+            val b = ByteBuffer.allocate(44 + n * 2).order(ByteOrder.LITTLE_ENDIAN)
+            b.put("RIFF".toByteArray()).putInt(36 + n * 2).put("WAVEfmt ".toByteArray()).putInt(16)
+                .putShort(1).putShort(1).putInt(8000).putInt(16000).putShort(2).putShort(16)
+                .put("data".toByteArray()).putInt(n * 2)
+            repeat(n) { b.putShort((3000 * (sin(2 * PI * 220 * it / 8000) + sin(2 * PI * 330 * it / 8000))).toInt().toShort()) }
+            file.writeBytes(b.array())
+        }
+        return Song(
+            id = Uri.fromFile(file).toString(), title = "Demo tone", artist = "Built-in test sound",
+            durationMs = 20_000, source = Source.DEMO
+        )
     }
 }

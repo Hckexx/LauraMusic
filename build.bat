@@ -18,5 +18,5 @@ if defined ANDROID_HOME goto build
 set "SDK=%LOCALAPPDATA%\Android\Sdk"
 echo sdk.dir=%SDK:\=/%> local.properties
 :build
-call gradlew.bat assembleDebug
+if "%~1"=="" (call gradlew.bat assembleDebug) else (call gradlew.bat %*)
 pause

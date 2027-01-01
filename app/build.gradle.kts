@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.laura.music"
     compileSdk = 35
-    defaultConfig { applicationId = "com.laura.music"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1" }
+    defaultConfig { applicationId = "com.laura.music"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "0.2" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -19,6 +19,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+    testImplementation("junit:junit:4.13.2")
 }
 tasks.register<Copy>("copyApk") {
     from(layout.buildDirectory.dir("outputs/apk/debug")); include("*.apk")
